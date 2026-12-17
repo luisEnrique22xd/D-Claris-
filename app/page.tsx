@@ -154,14 +154,14 @@ export default function CatalogoPage() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
             <span className="w-8 h-8 rounded-full bg-zinc-900 text-lime-300 flex items-center justify-center text-xs font-bold">
-              CV
+              D'C
             </span>
             <div>
               <p className="text-sm font-bold tracking-tight leading-none">
-                Studio Store
+                D'Clarise Store
               </p>
               <p className="text-[11px] text-zinc-400 mt-0.5">
-                New Arrivals
+                Nuevos Lanzamientos 2026
               </p>
             </div>
           </div>
