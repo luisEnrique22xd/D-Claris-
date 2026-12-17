@@ -9,15 +9,69 @@ interface Producto {
   descripcion: string;
   precio: string | number;
   tallas: string;
+  colores?: string; // Opcional: ej. "Negro, Beige, Rojo" o "#18181b:Negro,#d6d3d1:Beige"
   imagen_url: string;
+  imagenes?: string[]; // Opcional: arreglo de URLs extra desde la API
 }
 
 interface ItemCarrito {
   producto_id: number;
   nombre: string;
   talla: string;
+  color: string;
   precio: number;
   cantidad: number;
+}
+
+interface OpcionColor {
+  nombre: string;
+  hex: string;
+}
+
+const COLORES_BASE: Record<string, string> = {
+  negro: "#18181b",
+  blanco: "#f4f4f5",
+  beige: "#d6c7b2",
+  camel: "#c19a6b",
+  cafe: "#6b4423",
+  café: "#6b4423",
+  rojo: "#dc2626",
+  vino: "#7f1d1d",
+  rosa: "#f472b6",
+  gris: "#71717a",
+  verde: "#15803d",
+  azul: "#2563eb",
+};
+
+function parsearColores(raw?: string): OpcionColor[] {
+  if (!raw || !raw.trim()) {
+    return [
+      { nombre: "Negro", hex: "#18181b" },
+      { nombre: "Beige", hex: "#d6c7b2" },
+      { nombre: "Rojo", hex: "#dc2626" },
+    ];
+  }
+  return raw
+    .split(",")
+    .map((parte) => parte.trim())
+    .filter(Boolean)
+    .map((parte) => {
+      const [hexParte, nombreParte] = parte.split(":").map((s) => s.trim());
+      if (nombreParte && hexParte.startsWith("#")) {
+        return { nombre: nombreParte, hex: hexParte };
+      }
+      const clave = parte.toLowerCase();
+      return {
+        nombre: parte,
+        hex: COLORES_BASE[clave] || "#3f3f46",
+      };
+    });
+}
+
+function obtenerGaleria(prod: Producto): string[] {
+  const extras = Array.isArray(prod.imagenes) ? prod.imagenes : [];
+  const lista = [prod.imagen_url, ...extras].filter(Boolean);
+  return Array.from(new Set(lista));
 }
 
 export default function CatalogoPage() {
@@ -25,6 +79,10 @@ export default function CatalogoPage() {
   const [carrito, setCarrito] = useState<ItemCarrito[]>([]);
   const [favoritos, setFavoritos] = useState<Record<number, boolean>>({});
   const [tallaActiva, setTallaActiva] = useState<Record<number, string>>({});
+  const [colorActivo, setColorActivo] = useState<Record<number, string>>({});
+  const [productoModal, setProductoModal] = useState<Producto | null>(null);
+  const [fotoModalIdx, setFotoModalIdx] = useState(0);
+
   const [busqueda, setBusqueda] = useState("");
   const [tallaFiltro, setTallaFiltro] = useState("ALL");
   const [bolsaAbierta, setBolsaAbierta] = useState(false);
@@ -43,33 +101,74 @@ export default function CatalogoPage() {
       .getProductos()
       .then((data: Producto[]) => {
         setProductos(data);
-        const iniciales: Record<number, string> = {};
+        const tallasIni: Record<number, string> = {};
+        const coloresIni: Record<number, string> = {};
         data.forEach((p) => {
-          const primera = p.tallas.split(",")[0]?.trim();
-          if (primera) iniciales[p.id] = primera;
+          const primeraTalla = p.tallas.split(",")[0]?.trim();
+          if (primeraTalla) tallasIni[p.id] = primeraTalla;
+          const primerColor = parsearColores(p.colores)[0]?.nombre;
+          if (primerColor) coloresIni[p.id] = primerColor;
         });
-        setTallaActiva(iniciales);
+        setTallaActiva(tallasIni);
+        setColorActivo(coloresIni);
       })
       .catch(() => setError("No se pudieron cargar los productos."))
       .finally(() => setLoading(false));
   }, []);
 
+  const tallasDisponibles = useMemo(() => {
+    const setTallas = new Set<string>();
+    productos.forEach((p) => {
+      p.tallas
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean)
+        .forEach((t) => setTallas.add(t));
+    });
+    return ["ALL", ...Array.from(setTallas)];
+  }, [productos]);
+
+  const abrirModalProducto = (prod: Producto) => {
+    setProductoModal(prod);
+    setFotoModalIdx(0);
+    if (!tallaActiva[prod.id]) {
+      const primera = prod.tallas.split(",")[0]?.trim() || "M";
+      setTallaActiva((prev) => ({ ...prev, [prod.id]: primera }));
+    }
+    if (!colorActivo[prod.id]) {
+      const primerColor = parsearColores(prod.colores)[0]?.nombre || "Negro";
+      setColorActivo((prev) => ({ ...prev, [prod.id]: primerColor }));
+    }
+  };
+
   const toggleFavorito = (id: number) => {
     setFavoritos((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const agregarAlCarrito = (prod: Producto, tallaDirecta?: string) => {
+  const agregarAlCarrito = (
+    prod: Producto,
+    tallaElegida?: string,
+    colorElegido?: string
+  ) => {
     const talla =
-      tallaDirecta ||
+      tallaElegida ||
       tallaActiva[prod.id] ||
       prod.tallas.split(",")[0]?.trim() ||
       "M";
+    const color =
+      colorElegido ||
+      colorActivo[prod.id] ||
+      parsearColores(prod.colores)[0]?.nombre ||
+      "Negro";
     const precioNum = Number(prod.precio);
     setMensaje("");
 
     setCarrito((prev) => {
       const idx = prev.findIndex(
-        (item) => item.producto_id === prod.id && item.talla === talla
+        (item) =>
+          item.producto_id === prod.id &&
+          item.talla === talla &&
+          item.color === color
       );
       if (idx > -1) {
         const copia = [...prev];
@@ -82,6 +181,7 @@ export default function CatalogoPage() {
           producto_id: prod.id,
           nombre: prod.nombre,
           talla,
+          color,
           precio: precioNum,
           cantidad: 1,
         },
@@ -103,12 +203,13 @@ export default function CatalogoPage() {
     return productos.filter((prod) => {
       const coincideTexto =
         prod.nombre.toLowerCase().includes(busqueda.toLowerCase()) ||
-        prod.descripcion.toLowerCase().includes(busqueda.toLowerCase());
+        prod.descripcion.toLowerCase().includes(busqueda.toLowerCase()) ||
+        (prod.colores || "").toLowerCase().includes(busqueda.toLowerCase());
       const tallasProd = prod.tallas
         .split(",")
         .map((t) => t.trim().toUpperCase());
       const coincideTalla =
-        tallaFiltro === "ALL" || tallasProd.includes(tallaFiltro);
+        tallaFiltro === "ALL" || tallasProd.includes(tallaFiltro.toUpperCase());
       return coincideTexto && coincideTalla;
     });
   }, [productos, busqueda, tallaFiltro]);
@@ -147,6 +248,17 @@ export default function CatalogoPage() {
     }
   };
 
+  const galeriaModal = productoModal ? obtenerGaleria(productoModal) : [];
+  const coloresModal = productoModal
+    ? parsearColores(productoModal.colores)
+    : [];
+  const tallasModal = productoModal
+    ? productoModal.tallas
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean)
+    : [];
+
   return (
     <div className="min-h-screen bg-[#F6F7F8] text-zinc-900 pb-24">
       {/* Header limpio */}
@@ -154,11 +266,11 @@ export default function CatalogoPage() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
             <span className="w-8 h-8 rounded-full bg-zinc-900 text-lime-300 flex items-center justify-center text-xs font-bold">
-              D'C
+              D&apos;C
             </span>
             <div>
               <p className="text-sm font-bold tracking-tight leading-none">
-                D'Clarise Store
+                D&apos;Clarise Store
               </p>
               <p className="text-[11px] text-zinc-400 mt-0.5">
                 Nuevos Lanzamientos 2026
@@ -185,13 +297,13 @@ export default function CatalogoPage() {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-6">
-        {/* Buscador y chips de filtro */}
+        {/* Buscador y chips dinámicos de talla */}
         <section className="mb-6 space-y-3">
           <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
             <div className="relative flex-1 max-w-md">
               <input
                 type="text"
-                placeholder="Buscar prenda, estilo o talla..."
+                placeholder="Buscar prenda, color o estilo..."
                 value={busqueda}
                 onChange={(e) => setBusqueda(e.target.value)}
                 className="w-full px-4 py-2.5 rounded-full bg-white border border-zinc-200 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:border-zinc-900 shadow-2xs"
@@ -199,33 +311,27 @@ export default function CatalogoPage() {
             </div>
 
             <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0">
-              {[
-                { key: "ALL", label: "All" },
-                { key: "S", label: "Talla S" },
-                { key: "M", label: "Talla M" },
-                { key: "L", label: "Talla L" },
-                { key: "XL", label: "Talla XL" },
-              ].map((chip) => {
-                const activo = tallaFiltro === chip.key;
+              {tallasDisponibles.map((tallaKey) => {
+                const activo = tallaFiltro === tallaKey;
                 return (
                   <button
-                    key={chip.key}
+                    key={tallaKey}
                     type="button"
-                    onClick={() => setTallaFiltro(chip.key)}
-                    className={`px-4 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
+                    onClick={() => setTallaFiltro(tallaKey)}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
                       activo
                         ? "bg-zinc-900 text-white"
                         : "bg-white text-zinc-600 border border-zinc-200 hover:bg-zinc-100"
                     }`}
                   >
-                    {chip.label}
+                    {tallaKey === "ALL" ? "Todas" : tallaKey}
                   </button>
                 );
               })}
             </div>
           </div>
 
-          {/* Banner promocional compacto estilo referencia */}
+          {/* Banner promocional */}
           <div className="rounded-3xl bg-zinc-900 text-white p-5 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div>
               <span className="inline-block text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-lime-400 text-zinc-950 mb-2">
@@ -235,7 +341,8 @@ export default function CatalogoPage() {
                 Special For You · Prendas esenciales
               </h1>
               <p className="text-xs sm:text-sm text-zinc-300 mt-1">
-                Toca el botón <strong className="text-lime-300">+</strong> para sumar a tu bolsa o el corazón para guardar.
+                Toca una prenda para ver más detalles, fotos y colores, o usa{" "}
+                <strong className="text-lime-300">+</strong> para sumar a tu bolsa.
               </p>
             </div>
             {carrito.length > 0 && (
@@ -309,12 +416,16 @@ export default function CatalogoPage() {
                     .filter(Boolean);
                   const seleccionada =
                     tallaActiva[prod.id] || tallasLista[0] || "M";
+                  const coloresLista = parsearColores(prod.colores);
+                  const colorSel =
+                    colorActivo[prod.id] || coloresLista[0]?.nombre || "Negro";
                   const esFav = !!favoritos[prod.id];
 
                   return (
                     <article
                       key={prod.id}
-                      className="group rounded-3xl bg-white border border-zinc-200/80 hover:border-zinc-300 p-3 flex flex-col justify-between transition shadow-2xs hover:shadow-sm"
+                      onClick={() => abrirModalProducto(prod)}
+                      className="group rounded-3xl bg-white border border-zinc-200/80 hover:border-zinc-300 p-3 flex flex-col justify-between transition shadow-2xs hover:shadow-sm cursor-pointer"
                     >
                       <div>
                         {/* Imagen con botón de favorito */}
@@ -327,7 +438,10 @@ export default function CatalogoPage() {
                           <button
                             type="button"
                             aria-label="Guardar favorito"
-                            onClick={() => toggleFavorito(prod.id)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleFavorito(prod.id);
+                            }}
                             className="absolute top-2.5 right-2.5 w-8 h-8 rounded-full bg-white/90 backdrop-blur flex items-center justify-center shadow-2xs transition hover:scale-105 cursor-pointer"
                           >
                             <span
@@ -341,7 +455,10 @@ export default function CatalogoPage() {
                         </div>
 
                         {/* Tallas compactas */}
-                        <div className="flex items-center gap-1 mb-2 flex-wrap">
+                        <div
+                          className="flex items-center gap-1 mb-2 flex-wrap"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           {tallasLista.map((talla) => {
                             const activa = seleccionada === talla;
                             return (
@@ -376,7 +493,7 @@ export default function CatalogoPage() {
                         )}
                       </div>
 
-                      {/* Precio + botón + verde lima estilo app */}
+                      {/* Precio + botón + verde lima */}
                       <div className="mt-3 pt-2 flex items-center justify-between gap-2">
                         <span className="text-sm sm:text-base font-bold text-zinc-900">
                           ${Number(prod.precio).toLocaleString("es-MX")}
@@ -384,11 +501,12 @@ export default function CatalogoPage() {
 
                         <button
                           type="button"
-                          onClick={() => {
-                            agregarAlCarrito(prod, seleccionada);
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            agregarAlCarrito(prod, seleccionada, colorSel);
                             setBolsaAbierta(true);
                           }}
-                          title={`Agregar talla ${seleccionada}`}
+                          title={`Agregar ${prod.nombre} (${seleccionada}, ${colorSel})`}
                           className="w-8 h-8 rounded-full bg-lime-400 hover:bg-lime-300 text-zinc-950 font-bold text-lg flex items-center justify-center transition cursor-pointer shrink-0"
                         >
                           +
@@ -425,7 +543,7 @@ export default function CatalogoPage() {
               <ul className="space-y-2 mb-4 max-h-60 overflow-y-auto pr-1">
                 {carrito.map((item, idx) => (
                   <li
-                    key={`${item.producto_id}-${item.talla}`}
+                    key={`${item.producto_id}-${item.talla}-${item.color}`}
                     className="flex items-center justify-between gap-2 rounded-2xl bg-[#F6F7F8] px-3 py-2 text-xs sm:text-sm"
                   >
                     <div className="min-w-0">
@@ -433,7 +551,7 @@ export default function CatalogoPage() {
                         {item.nombre}
                       </p>
                       <p className="text-xs text-zinc-500">
-                        Talla {item.talla} · $
+                        Talla {item.talla} · {item.color} · $
                         {(item.precio * item.cantidad).toLocaleString("es-MX")}
                       </p>
                     </div>
@@ -508,7 +626,189 @@ export default function CatalogoPage() {
         </div>
       </main>
 
-      {/* Barra flotante inferior en móvil/escritorio cuando hay prendas en bolsa */}
+      {/* Modal de detalle de producto */}
+      {productoModal && (
+        <div
+          onClick={() => setProductoModal(null)}
+          className="fixed inset-0 z-50 bg-zinc-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-3xl rounded-3xl bg-white border border-zinc-200 overflow-hidden shadow-xl grid grid-cols-1 md:grid-cols-2 max-h-[90vh] overflow-y-auto"
+          >
+            {/* Galería de imágenes */}
+            <div className="bg-zinc-100 p-4 flex flex-col justify-between gap-3">
+              <div className="relative aspect-[4/5] w-full rounded-2xl overflow-hidden bg-white">
+                <img
+                  src={galeriaModal[fotoModalIdx] || productoModal.imagen_url}
+                  alt={productoModal.nombre}
+                  className="h-full w-full object-cover"
+                />
+              </div>
+
+              {galeriaModal.length > 1 && (
+                <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                  {galeriaModal.map((url, idx) => (
+                    <button
+                      key={`${url}-${idx}`}
+                      type="button"
+                      onClick={() => setFotoModalIdx(idx)}
+                      className={`w-14 h-16 rounded-xl overflow-hidden border-2 shrink-0 transition cursor-pointer ${
+                        fotoModalIdx === idx
+                          ? "border-zinc-900"
+                          : "border-transparent opacity-70 hover:opacity-100"
+                      }`}
+                    >
+                      <img
+                        src={url}
+                        alt={`${productoModal.nombre} vista ${idx + 1}`}
+                        className="w-full h-full object-cover"
+                      />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Información, tallas y colores */}
+            <div className="p-5 sm:p-6 flex flex-col justify-between">
+              <div>
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                      Detalle de prenda
+                    </span>
+                    <h3 className="text-xl font-bold text-zinc-900 mt-0.5">
+                      {productoModal.nombre}
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setProductoModal(null)}
+                    aria-label="Cerrar modal"
+                    className="w-8 h-8 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-700 font-bold text-sm flex items-center justify-center cursor-pointer shrink-0"
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                <p className="text-2xl font-bold text-zinc-900 mt-3">
+                  ${Number(productoModal.precio).toLocaleString("es-MX")}
+                </p>
+
+                <p className="text-sm text-zinc-600 mt-3 leading-relaxed">
+                  {productoModal.descripcion ||
+                    "Prenda seleccionada de la colección actual."}
+                </p>
+
+                {/* Selector de color */}
+                <div className="mt-5">
+                  <p className="text-xs font-semibold text-zinc-700 mb-2">
+                    Color:{" "}
+                    <span className="text-zinc-900 font-bold">
+                      {colorActivo[productoModal.id] ||
+                        coloresModal[0]?.nombre ||
+                        "Negro"}
+                    </span>
+                  </p>
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    {coloresModal.map((c) => {
+                      const actual =
+                        (colorActivo[productoModal.id] ||
+                          coloresModal[0]?.nombre) === c.nombre;
+                      return (
+                        <button
+                          key={c.nombre}
+                          type="button"
+                          onClick={() =>
+                            setColorActivo((prev) => ({
+                              ...prev,
+                              [productoModal.id]: c.nombre,
+                            }))
+                          }
+                          className={`flex items-center gap-2 px-3 py-1.5 rounded-full border text-xs font-medium transition cursor-pointer ${
+                            actual
+                              ? "border-zinc-900 bg-zinc-900 text-white"
+                              : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+                          }`}
+                        >
+                          <span
+                            className="w-3.5 h-3.5 rounded-full border border-black/15 shrink-0"
+                            style={{ backgroundColor: c.hex }}
+                          />
+                          {c.nombre}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Selector de talla */}
+                <div className="mt-5">
+                  <p className="text-xs font-semibold text-zinc-700 mb-2">
+                    Talla:
+                  </p>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {tallasModal.map((talla) => {
+                      const activa =
+                        (tallaActiva[productoModal.id] || tallasModal[0]) ===
+                        talla;
+                      return (
+                        <button
+                          key={talla}
+                          type="button"
+                          onClick={() =>
+                            setTallaActiva((prev) => ({
+                              ...prev,
+                              [productoModal.id]: talla,
+                            }))
+                          }
+                          className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
+                            activa
+                              ? "bg-zinc-900 text-white"
+                              : "bg-zinc-100 text-zinc-700 hover:bg-zinc-200"
+                          }`}
+                        >
+                          {talla}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-6 pt-4 border-t border-zinc-100 flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => toggleFavorito(productoModal.id)}
+                  className="px-4 py-2.5 rounded-full border border-zinc-200 hover:bg-zinc-50 text-sm font-semibold cursor-pointer"
+                >
+                  {favoritos[productoModal.id] ? "♥ Guardado" : "♡ Guardar"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    agregarAlCarrito(
+                      productoModal,
+                      tallaActiva[productoModal.id] || tallasModal[0] || "M",
+                      colorActivo[productoModal.id] ||
+                        coloresModal[0]?.nombre ||
+                        "Negro"
+                    );
+                    setProductoModal(null);
+                    setBolsaAbierta(true);
+                  }}
+                  className="flex-1 py-2.5 px-4 rounded-full bg-lime-400 hover:bg-lime-300 text-zinc-950 text-sm font-bold transition cursor-pointer"
+                >
+                  Agregar a la bolsa
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Barra flotante inferior cuando hay prendas en bolsa */}
       {carrito.length > 0 && !bolsaAbierta && (
         <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 w-[92%] max-w-md rounded-full bg-zinc-900 text-white px-5 py-3 shadow-lg flex items-center justify-between">
           <div className="text-xs sm:text-sm">
